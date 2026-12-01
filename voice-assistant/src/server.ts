@@ -4,6 +4,7 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertConfig, config } from "./config.js";
 import { askAssistant, forgetSession } from "./assistant.js";
+import { agentCard, checkBearer, handleA2A, handleNativeQuery, hostedEnabled } from "./hosted.js";
 
 assertConfig();
 
@@ -76,9 +77,38 @@ async function serveStatic(pathname: string, res: ServerResponse): Promise<void>
   }
 }
 
+/** Routes Vocal Bridge calls directly (phone calls and server-side delegation). */
+async function hosted(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
+  if (req.method === "GET" && (pathname === "/.well-known/agent-card.json" || pathname === "/.well-known/agent.json")) {
+    send(res, 200, agentCard());
+    return true;
+  }
+  const isA2A = pathname === "/a2a";
+  const isNative = pathname === "/vocal-bridge/query";
+  if (!isA2A && !isNative) return false;
+  if (req.method !== "POST") {
+    send(res, 405, "method not allowed", "text/plain");
+    return true;
+  }
+  if (!hostedEnabled()) {
+    send(res, 503, { error: "Hosted mode is off. Set HOSTED_BEARER_TOKEN in .env to enable it." });
+    return true;
+  }
+  if (!checkBearer(req)) {
+    console.warn(`[hosted] rejected ${pathname}: missing or wrong bearer token`);
+    send(res, 401, { error: "unauthorized" });
+    return true;
+  }
+  const body = await readJson(req);
+  if (isA2A) await handleA2A(body, res);
+  else await handleNativeQuery(body, res);
+  return true;
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
   try {
+    if (await hosted(req, res, url.pathname)) return;
     if (req.method === "POST" && url.pathname === "/api/voice-token") return await voiceToken(req, res);
     if (req.method === "POST" && url.pathname === "/api/agent-query") return await agentQuery(req, res);
     if (req.method === "POST" && url.pathname === "/api/session/end") {
@@ -102,4 +132,11 @@ server.listen(config.port, () => {
   console.log(`  model: ${config.assistant.model ?? "Agent SDK default"}  effort: ${config.assistant.effort}`);
   console.log(`  auto-approved tools: ${config.assistant.allowedTools.join(", ")}  mode: ${config.assistant.permissionMode}`);
   console.log(`  working folder: ${config.assistant.cwd}`);
+  if (hostedEnabled()) {
+    const base = config.hosted.publicUrl || `http://localhost:${config.port}`;
+    console.log(`  hosted mode ON: A2A at ${base}/a2a, native at ${base}/vocal-bridge/query (bearer token required)`);
+    if (!config.hosted.publicUrl) console.log("  set HOSTED_PUBLIC_URL to your tunnel URL so the agent card advertises a reachable address");
+  } else {
+    console.log("  hosted mode off (set HOSTED_BEARER_TOKEN to let Vocal Bridge call this server directly, e.g. for phone calls)");
+  }
 });

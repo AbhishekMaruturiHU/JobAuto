@@ -14,6 +14,10 @@ browser speaker ◀── spoken reply ◀────────── "agent_
 The browser page keeps one `sessionId` per call; the server maps it to one Claude session,
 so follow-up questions keep their context.
 
+**Hosted mode** removes the browser from the loop: Vocal Bridge calls this server directly
+over HTTPS, which is how a phone number reaches the assistant. See
+[Phone calls (hosted mode)](#phone-calls-hosted-mode).
+
 ## How billing works (read this first)
 
 Anthropic does not allow a claude.ai login or a Pro/Max OAuth token to be used in your own
@@ -110,13 +114,77 @@ Create `mcp.json` and set `ASSISTANT_MCP_CONFIG=mcp.json`:
 Then ask by voice: "check my calendar for tomorrow", "draft a reply to the last email from
 Sam", "what changed in the repo this week".
 
+## Phone calls (hosted mode)
+
+For phone calls there is no browser page, so Vocal Bridge has to reach this server itself.
+The server speaks [A2A](https://a2a-protocol.org/v0.3.0/specification/) (Agent2Agent,
+version 0.3), the open protocol Vocal Bridge documents for hosted agents, at `POST /a2a`,
+and publishes an agent card at `/.well-known/agent-card.json`. Requests must carry a bearer
+token you choose.
+
+1. **Turn hosted mode on.** In `.env`:
+
+   ```bash
+   HOSTED_BEARER_TOKEN=$(openssl rand -hex 32)   # paste the value, keep it secret
+   HOSTED_PUBLIC_URL=https://your-tunnel-host     # filled in at step 2
+   ```
+
+2. **Expose the server over HTTPS.** Any tunnel works. With Cloudflare's free quick tunnel:
+
+   ```bash
+   npm start                                   # in one terminal
+   cloudflared tunnel --url http://localhost:3000   # in another; prints https://xxxx.trycloudflare.com
+   ```
+
+   Put that origin in `HOSTED_PUBLIC_URL` and restart. ngrok (`ngrok http 3000`) or a real
+   deployment behind HTTPS work the same way. Quick-tunnel URLs change on every restart, so
+   use a named tunnel or a hosted deployment once you rely on it.
+
+3. **Point the Vocal Bridge agent at the endpoint** (same token as step 1):
+
+   ```bash
+   vb config set --ai-agent-enabled true --ai-agent-verbatim true      --ai-agent-url "https://xxxx.trycloudflare.com/a2a"      --ai-agent-protocol a2a --ai-agent-a2a-method message/send      --ai-agent-header "Authorization=Bearer <your HOSTED_BEARER_TOKEN>"      --ai-agent-late-responses speak
+   vb ai-agent test --mode endpoint "What day is it tomorrow?"   # round-trips through your server
+   ```
+
+   `message/stream` is also supported; switch to it (and `--ai-agent-response-mode multiple`)
+   if you want Vocal Bridge to see a working status before the answer arrives.
+
+4. **Give the agent a phone number.** Phone deployment needs a paid Vocal Bridge plan:
+
+   ```bash
+   vb config set --deploy-targets both   # or: phone
+   vb agent                              # shows the number once provisioning finishes
+   ```
+
+   Call the number and talk. The browser page keeps working at the same time.
+
+**Conversation memory on the phone.** Each A2A request carries a `contextId`; the server
+keeps one Claude session per `contextId`, so a call keeps its context. If a request arrives
+with no conversation id at all, it falls into one shared session that resets after
+`HOSTED_SHARED_SESSION_IDLE_MINUTES` of silence, which for a single-user assistant means
+"the same conversation if you call back soon".
+
+**Native format.** Vocal Bridge also offers its own JSON contract (`--ai-agent-protocol http`),
+but its request body is not publicly documented. `POST /vocal-bridge/query` accepts the
+likely field names (`query`, `turn_id`, `session_id`, at the top level or under `payload`)
+and logs the raw body of the first few requests so you can confirm. Prefer A2A, which is
+fully specified and tested here.
+
+**Security.** Hosted routes refuse requests without the bearer token, the agent card is the
+only public route, and the token is never logged. Keep `ASSISTANT_ALLOWED_TOOLS` tight on a
+phone-reachable assistant: anyone who dials the number talks to it, so add a greeting that
+makes that clear and keep write tools off unless you also add caller screening.
+
 ## Project layout
 
 ```
 src/config.ts         reads .env, validates settings
 src/assistant.ts      Claude Agent SDK call, one session per voice call, spoken fallbacks
 src/server.ts         static page, /api/voice-token (keeps the Vocal Bridge key server-side),
-                      /api/agent-query (Claude answers), /api/session/end
+                      /api/agent-query (Claude answers), /api/session/end, hosted routes
+src/hosted.ts         hosted mode: A2A JSON-RPC (message/send, message/stream), agent card,
+                      native-format handler, bearer auth, per-call session mapping
 public/app.ts         browser: Vocal Bridge SDK, mic, transcript, onAIAgentQuery -> server
 vocal-bridge-prompt.txt  prompt for the voice agent so it defers to Claude
 ```
@@ -130,5 +198,7 @@ vocal-bridge-prompt.txt  prompt for the voice agent so it defers to Claude
 - Long tasks: the voice agent waits a bounded time for an answer. Keep
   `ASSISTANT_TIMEOUT_MS` in step with the timeout configured on the Vocal Bridge agent, and
   set late responses to `speak` so a slow answer is still read out.
-- Hosted mode (Vocal Bridge calling a public HTTPS endpoint instead of the browser) is not
-  wired up yet. It would let the assistant work over a phone number.
+- Hosted mode was tested here against the A2A 0.3 specification, not against a live Vocal
+  Bridge phone call, so run `vb ai-agent test --mode endpoint` first and watch the server log.
+- The cost printed per answer is the Agent SDK's running total for that Claude session, not
+  the cost of the single question.

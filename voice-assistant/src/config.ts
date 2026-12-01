@@ -37,6 +37,16 @@ if (!EFFORTS.includes(effort)) {
 
 export const config = {
   port: Number(env("PORT", "3000")),
+  hosted: {
+    // Hosted mode is on when a bearer token is configured; Vocal Bridge sends it as a static header.
+    bearerToken: env("HOSTED_BEARER_TOKEN"),
+    // Public HTTPS origin of this server (tunnel URL), used in the A2A agent card.
+    publicUrl: env("HOSTED_PUBLIC_URL").replace(/\/+$/, ""),
+    // Calls that carry no conversation id share one Claude session; reset it after this much silence.
+    sharedSessionIdleMinutes: Number(env("HOSTED_SHARED_SESSION_IDLE_MINUTES", "30")),
+    // What `message/send` returns: a completed Task with the answer as an artifact, or a plain Message.
+    a2aResult: env("HOSTED_A2A_RESULT", "task") === "message" ? ("message" as const) : ("task" as const),
+  },
   anthropicApiKey: env("ANTHROPIC_API_KEY"),
   vocalBridge: {
     apiKey: env("VOCAL_BRIDGE_API_KEY"),

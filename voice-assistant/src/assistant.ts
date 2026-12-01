@@ -28,6 +28,8 @@ export interface AssistantAnswer {
 const claudeSessions = new Map<string, string>();
 /** Serialise questions per voice session; resuming the same Claude session concurrently would race. */
 const queues = new Map<string, Promise<unknown>>();
+/** Last time each voice session asked something, for idle expiry of shared sessions. */
+const lastActivity = new Map<string, number>();
 
 export function askAssistant(voiceSessionId: string, text: string): Promise<AssistantAnswer> {
   const previous = queues.get(voiceSessionId) ?? Promise.resolve();
@@ -95,6 +97,7 @@ async function runQuery(voiceSessionId: string, text: string): Promise<Assistant
   }
 
   if (sessionId) claudeSessions.set(voiceSessionId, sessionId);
+  lastActivity.set(voiceSessionId, Date.now());
 
   if (!answer) {
     console.warn(`[assistant] no answer for session ${voiceSessionId}: ${errorNote ?? "empty result"}`);
@@ -116,4 +119,15 @@ function spokenFallback(note?: string): string {
 
 export function forgetSession(voiceSessionId: string): void {
   claudeSessions.delete(voiceSessionId);
+  lastActivity.delete(voiceSessionId);
+}
+
+/** Drop the Claude session behind `voiceSessionId` if it has been idle longer than `idleMs`. */
+export function expireIfIdle(voiceSessionId: string, idleMs: number): boolean {
+  const last = lastActivity.get(voiceSessionId);
+  if (last !== undefined && Date.now() - last > idleMs && claudeSessions.has(voiceSessionId)) {
+    forgetSession(voiceSessionId);
+    return true;
+  }
+  return false;
 }
