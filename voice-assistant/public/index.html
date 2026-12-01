@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Voice Assistant</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; padding: 24px 16px; max-width: 720px; margin-inline: auto; }
+    h1 { font-size: 1.4rem; margin: 0 0 4px; }
+    .bar { display: flex; gap: 12px; align-items: center; margin: 16px 0; flex-wrap: wrap; }
+    button { font: inherit; padding: 10px 18px; border-radius: 8px; border: 1px solid #8884; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    #status { font-variant: small-caps; opacity: .75; }
+    #log { border: 1px solid #8884; border-radius: 8px; padding: 12px; height: 60vh; overflow: auto; }
+    .line { margin: 6px 0; }
+    .line.user { opacity: .8; }
+    .line.claude { font-weight: 600; }
+    .line.system { color: #c33; }
+  </style>
+</head>
+<body>
+  <h1>Voice Assistant</h1>
+  <p>Vocal Bridge handles the microphone and voice. Each question is answered by Claude on the server.</p>
+  <div class="bar">
+    <button id="connect">Start talking</button>
+    <button id="mute" disabled>Mute</button>
+    <span id="status">disconnected</span>
+  </div>
+  <div id="log"></div>
+  <script type="module" src="/bundle.js"></script>
+</body>
+</html>
